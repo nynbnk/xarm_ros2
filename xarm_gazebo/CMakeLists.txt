@@ -17,8 +17,12 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
-find_package(gz-sim8 REQUIRED)
-find_package(sdformat14 REQUIRED)
+# The vendor packages give Gazebo's unversioned CMake names (gz-sim, not
+# gz-sim8 or gz-sim10), so one file builds against Harmonic and Jetty.
+find_package(gz_sim_vendor REQUIRED)
+find_package(gz-sim REQUIRED)
+find_package(sdformat_vendor REQUIRED)
+find_package(sdformat REQUIRED)
 
 # uncomment the following section in order to fill in
 # further dependencies manually.
@@ -49,7 +53,7 @@ target_compile_features(gazebo_mimic_joint_plugin PRIVATE cxx_std_17)
 
 # Link dependencies
 target_link_libraries(gazebo_mimic_joint_plugin
-  gz-sim8::gz-sim8
+  gz-sim::gz-sim
 )
 
 # Install the plugin library
