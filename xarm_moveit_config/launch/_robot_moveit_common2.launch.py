@@ -76,7 +76,10 @@ def launch_setup(context, *args, **kwargs):
 
     xyz = attach_xyz.perform(context)[1:-1].split(' ')
     rpy = attach_rpy.perform(context)[1:-1].split(' ')
-    args = xyz + rpy + [attach_to.perform(context), '{}link_base'.format(prefix.perform(context))]
+    # Named arguments: Lyrical's static_transform_publisher no longer takes
+    # the positional form, which also read yaw, pitch, roll in that order,
+    # not the roll, pitch, yaw of attach_rpy.
+    args = ['--x', xyz[0], '--y', xyz[1], '--z', xyz[2], '--roll', rpy[0], '--pitch', rpy[1], '--yaw', rpy[2], '--frame-id', attach_to.perform(context), '--child-frame-id', '{}link_base'.format(prefix.perform(context))]
 
     # Static TF
     static_tf = Node(

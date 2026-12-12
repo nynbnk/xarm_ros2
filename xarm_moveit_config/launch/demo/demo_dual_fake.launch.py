@@ -94,14 +94,14 @@ def launch_setup(context, *args, **kwargs):
         executable='static_transform_publisher',
         name='static_transform_publisher',
         output='screen',
-        arguments=['0', '0', '0', '0', '0', '0', 'world', '{}link_base'.format(prefix_1.perform(context))],
+        arguments=['--frame-id', 'world', '--child-frame-id', '{}link_base'.format(prefix_1.perform(context))],
     )
     static_tf_2 = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
         name='static_transform_publisher',
         output='screen',
-        arguments=['0', '0', '0', '0', '0', '0', 'world', '{}link_base'.format(prefix_2.perform(context))],
+        arguments=['--frame-id', 'world', '--child-frame-id', '{}link_base'.format(prefix_2.perform(context))],
     )
 
     # Publish TF

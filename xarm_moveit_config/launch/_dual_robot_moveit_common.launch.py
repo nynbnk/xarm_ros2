@@ -432,7 +432,10 @@ def launch_setup(context, *args, **kwargs):
         executable='static_transform_publisher',
         name='{}static_transform_publisher'.format(prefix_1.perform(context)),
         output='screen',
-        arguments=xyz_1 + rpy_1 + ['world', link_base_1],
+        # Named arguments: Lyrical's static_transform_publisher no longer takes
+        # the positional form, which also read yaw, pitch, roll in that order,
+        # not the roll, pitch, yaw of attach_rpy.
+        arguments=['--x', xyz_1[0], '--y', xyz_1[1], '--z', xyz_1[2], '--roll', rpy_1[0], '--pitch', rpy_1[1], '--yaw', rpy_1[2], '--frame-id', 'world', '--child-frame-id', link_base_1],
         parameters=[{'use_sim_time': use_sim_time}],
     )
     static_tf_2 = Node(
@@ -440,7 +443,7 @@ def launch_setup(context, *args, **kwargs):
         executable='static_transform_publisher',
         name='{}static_transform_publisher'.format(prefix_2.perform(context)),
         output='screen',
-        arguments=xyz_2 + rpy_2 + ['world', link_base_2],
+        arguments=['--x', xyz_2[0], '--y', xyz_2[1], '--z', xyz_2[2], '--roll', rpy_2[0], '--pitch', rpy_2[1], '--yaw', rpy_2[2], '--frame-id', 'world', '--child-frame-id', link_base_2],
         parameters=[{'use_sim_time': use_sim_time}],
     )
 

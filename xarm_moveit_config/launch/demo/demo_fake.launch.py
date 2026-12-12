@@ -71,7 +71,7 @@ def launch_setup(context, *args, **kwargs):
         executable='static_transform_publisher',
         name='static_transform_publisher',
         output='screen',
-        arguments=['0', '0', '0', '0', '0', '0', 'world', '{}link_base'.format(prefix.perform(context))],
+        arguments=['--frame-id', 'world', '--child-frame-id', '{}link_base'.format(prefix.perform(context))],
     )
 
     # Publish TF
