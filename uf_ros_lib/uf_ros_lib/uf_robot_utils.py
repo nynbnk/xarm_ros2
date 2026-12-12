@@ -142,6 +142,28 @@ def add_prefix_to_ros2_control_params(prefix, ros2_control_params):
             controller_manager_ros__parameters[new_name] = controller_manager_ros__parameters.pop(name)
 
 
+def _dump_ros2_control_params(ros2_control_params_yaml, ros_namespace=''):
+    """Write the controller manager's parameters to a temporary file; return its path.
+
+    Every controller declared under controller_manager gets params_file set to
+    that file. ros2_control 6 (ROS 2 Lyrical) no longer hands the controller
+    manager's own --params-file on to the controllers it loads
+    (ros-controls/ros2_control#3016), so without it a controller starts with
+    no parameters. Jazzy's ros2_control reads <controller>.params_file as well.
+    """
+    with NamedTemporaryFile(mode='w', prefix='launch_params_', delete=False) as h:
+        cm_params = ros2_control_params_yaml.get('controller_manager', {}).get('ros__parameters', {})
+        for value in cm_params.values():
+            if isinstance(value, dict) and 'type' in value:
+                value['params_file'] = h.name
+        if ros_namespace:
+            ros2_control_params_yaml = {
+                ros_namespace: ros2_control_params_yaml
+            }
+        yaml.dump(ros2_control_params_yaml, h, default_flow_style=False)
+        return h.name
+
+
 def generate_ros2_control_params_temp_file(ros2_control_params_path, prefix='', add_gripper=False, add_bio_gripper=False, ros_namespace='', update_rate=None, robot_type='xarm', use_sim_time=False):
     if ros_namespace or prefix or add_gripper or add_bio_gripper or update_rate:
         with open(ros2_control_params_path, 'r') as f:
@@ -172,14 +194,9 @@ def generate_ros2_control_params_temp_file(ros2_control_params_path, prefix='', 
                         ros2_control_params_yaml[name] = gripper_control_params_yaml[name]
                 
         add_prefix_to_ros2_control_params(prefix, ros2_control_params_yaml)
-        if ros_namespace:
-            ros2_control_params_yaml = {
-                ros_namespace: ros2_control_params_yaml
-            }
-        with NamedTemporaryFile(mode='w', prefix='launch_params_', delete=False) as h:
-            yaml.dump(ros2_control_params_yaml, h, default_flow_style=False)
-            return h.name
-    return ros2_control_params_path
+        return _dump_ros2_control_params(ros2_control_params_yaml, ros_namespace)
+    with open(ros2_control_params_path, 'r') as f:
+        return _dump_ros2_control_params(yaml.safe_load(f))
 
 
 def generate_dual_ros2_control_params_temp_file(
@@ -249,10 +266,4 @@ def generate_dual_ros2_control_params_temp_file(
     ros2_control_params_yaml.update(ros2_control_params_yaml_2)
     ros2_control_params_yaml['controller_manager']['ros__parameters'].update(ros2_control_params_yaml_1['controller_manager']['ros__parameters'])
     ros2_control_params_yaml['controller_manager']['ros__parameters'].update(ros2_control_params_yaml_2['controller_manager']['ros__parameters'])
-    if ros_namespace:
-        ros2_control_params_yaml = {
-            ros_namespace: ros2_control_params_yaml
-        }
-    with NamedTemporaryFile(mode='w', prefix='launch_params_', delete=False) as h:
-        yaml.dump(ros2_control_params_yaml, h, default_flow_style=False)
-        return h.name
+    return _dump_ros2_control_params(ros2_control_params_yaml, ros_namespace)
