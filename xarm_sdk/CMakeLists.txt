@@ -74,6 +74,60 @@ foreach(f ${CXX_SDK_SRC_FILES})
   endif()
 endforeach()
 
+# The xArm Gripper's register reads lose their last byte in the SDK pinned
+# here (v1.18.2, f367943). A read over the robot's RS-485 comes back from
+# UxbusCmdTcp::_recv_modbus_response as
+#   rx_data = [host_id, unit_id, 0x03, byte_count, data (2 * count bytes)]
+# and every reader takes the data from rx_data[4] (gripper_modbus_get_pos and
+# _get_errcode, XArmAPI::get_gripper_status and get_gripper_version;
+# XArmAPI::set_rs485_data skips the same leading byte). SDK commit e900e5e
+# caps that copy at the rx_len the caller gives, and gripper_modbus_r16s gives
+# 3 + count * 2, one byte short: pulse 840 (0x348) reads 768 (0x300), a
+# gripper error code reads 0, status and version lose their low byte.
+# v1.18.1 did not cap the copy and read correctly.
+# There is no fork of the SDK to fix it in, so the library is built from a
+# copy of uxbus_cmd.cc whose gripper read gives 4 + count * 2. If the line is
+# not found exactly once, the SDK has changed it: see whether it is fixed
+# there and remove this block (test/test_gripper_modbus_read.cpp checks the
+# reads either way). linear_motor_modbus_r16s/w16s have the same off-by-one
+# and are left as they are: no linear motor on this robot.
+set(UXBUS_CMD_SDK
+  ${PROJECT_SOURCE_DIR}/${CXX_SDK_SRC_XARM_CORE}/instruction/uxbus_cmd.cc)
+set(UXBUS_CMD_FIXED ${CMAKE_CURRENT_BINARY_DIR}/sdk_fix/uxbus_cmd.cc)
+string(CONCAT GRIPPER_READ_SDK
+  "// response of reading holding registers: "
+  "unit_id + funcode + byte_count + 2 * count\n"
+  "  int ret = tgpio_set_modbus_func(txdata, 6, rx_data, 3 + count * 2, "
+  "UXBUS_CONF::ROBOT_RS485_HOST_ID")
+string(CONCAT GRIPPER_READ_FIXED
+  "// response of reading holding registers: "
+  "host_id + unit_id + funcode + byte_count + 2 * count "
+  "(corrected by xarm_sdk/CMakeLists.txt)\n"
+  "  int ret = tgpio_set_modbus_func(txdata, 6, rx_data, 4 + count * 2, "
+  "UXBUS_CONF::ROBOT_RS485_HOST_ID")
+file(READ ${UXBUS_CMD_SDK} UXBUS_CMD_TEXT)
+string(FIND "${UXBUS_CMD_TEXT}" "${GRIPPER_READ_SDK}" GRIPPER_READ_FIRST)
+string(FIND "${UXBUS_CMD_TEXT}" "${GRIPPER_READ_SDK}" GRIPPER_READ_LAST
+  REVERSE)
+if(GRIPPER_READ_FIRST EQUAL -1
+  OR NOT GRIPPER_READ_FIRST EQUAL GRIPPER_READ_LAST)
+  message(FATAL_ERROR "xarm_sdk: the gripper read's rx_len in "
+    "${UXBUS_CMD_SDK} is not the one this package corrects (3 + count * 2 "
+    "in gripper_modbus_r16s, expected exactly once). The SDK has changed "
+    "it: check whether it now copies 4 + count * 2 bytes and remove the "
+    "substitution in xarm_sdk/CMakeLists.txt.")
+endif()
+string(REPLACE "${GRIPPER_READ_SDK}" "${GRIPPER_READ_FIXED}"
+  UXBUS_CMD_TEXT "${UXBUS_CMD_TEXT}")
+file(WRITE ${UXBUS_CMD_FIXED} "${UXBUS_CMD_TEXT}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${UXBUS_CMD_SDK})
+list(FIND CXX_SDK_SRC_FILE_LIST ${UXBUS_CMD_SDK} UXBUS_CMD_INDEX)
+if(UXBUS_CMD_INDEX EQUAL -1)
+  message(FATAL_ERROR "xarm_sdk: ${UXBUS_CMD_SDK} is not among the sources")
+endif()
+list(REMOVE_AT CXX_SDK_SRC_FILE_LIST ${UXBUS_CMD_INDEX})
+list(APPEND CXX_SDK_SRC_FILE_LIST ${UXBUS_CMD_FIXED})
+
 add_library(xarm_cxx_sdk SHARED
   ${CXX_SDK_SRC_FILE_LIST}
   # ${CXX_SDK_SRC_XARM_WRAPPER}/xarm_api.cc
@@ -131,5 +185,13 @@ install(
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+  # The gripper's register reads through the library's own UxbusCmd, with
+  # the controller's reply played by a stand-in for the TCP transport.
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_gripper_modbus_read test/test_gripper_modbus_read.cpp)
+  target_link_libraries(test_gripper_modbus_read xarm_cxx_sdk)
+endif()
 
 ament_package()
