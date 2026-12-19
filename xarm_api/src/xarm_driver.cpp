@@ -6,6 +6,7 @@
            Vinman <vinman.cub@gmail.com>
  ============================================================================*/
 #include "xarm_api/xarm_driver.h"
+#include "xarm_api/report_tau.h"
 
 #define CMD_HEARTBEAT_SEC 30 // 30s
 
@@ -138,6 +139,19 @@ namespace xarm_api
             ftsensor_msg_.wrench.torque.z = report_data_ptr->ft_raw_force[5];
             pub_ftsensor_raw_state(ftsensor_msg_);
         }
+
+        // The report's torque block on report_joint_tau (report_tau.h), at the
+        // rate of the stream that calls back: the 100 Hz developer report
+        // with report_type dev, else about 5 Hz. The report carries no device
+        // time stamp, so the stamp is the node clock at the callback, as for
+        // robot_states above. Nothing here allocates or locks: the message
+        // was sized at start, and this callback runs on the SDK's report
+        // thread only.
+        if (publish_report_tau_ && report_tau_ready_.load(std::memory_order_acquire)) {
+            fill_report_tau_msg(*report_data_ptr, report_tau_msg_);
+            report_tau_msg_.header.stamp = now;
+            report_tau_pub_->publish(report_tau_msg_);
+        }
     }
 
     void XArmDriver::init(rclcpp::Node::SharedPtr& node, std::string &server_ip, bool in_ros_control)
@@ -159,6 +173,7 @@ namespace xarm_api
         hw_node_ = node_->create_sub_node(hw_ns);
         node_->get_parameter_or("dof", dof_, 7);
         node_->get_parameter_or("report_type", report_type_, std::string("normal"));
+        node_->get_parameter_or("publish_report_tau", publish_report_tau_, false);
 
         node_->get_parameter_or("joint_names", joint_names_, 
         std::vector<std::string>({"joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "joint7"}));
@@ -214,6 +229,30 @@ namespace xarm_api
         int ret = arm->get_err_warn_code(err_warn);
         if (err_warn[0] != 0) {
             RCLCPP_WARN(node_->get_logger(), "UFACTORY ErrorCode: C%d: [ %s ]", err_warn[0], controller_error_interpreter(err_warn[0]).c_str());
+        }
+
+        if (publish_report_tau_) {
+            // The unit of the torque block is the firmware's "report tau or
+            // i" setting (register 5), read here ONCE. That is enough because
+            // the setting is changed only with this stack stopped
+            // (tools/arm_ident/read_currents.py refuses a write while the arm
+            // stack runs), and the report itself does not say how it stands
+            // (its is_report_current bit stays 0 on firmware 1.11.1). Not read
+            // at all while publish_report_tau is false.
+            int tau_or_i = -1;
+            int flag_ret = arm->get_report_tau_or_i(&tau_or_i);
+            std::string unit = report_tau_unit(flag_ret, tau_or_i);
+            init_report_tau_msg(joint_names_, dof_, unit, report_tau_msg_);
+            report_tau_ready_.store(true, std::memory_order_release);
+            if (unit == "unknown") {
+                RCLCPP_WARN(node_->get_logger(), "report_joint_tau: reading report_tau_or_i failed (ret=%d, value=%d); "
+                    "frame_id 'unknown', the effort may be N m or A", flag_ret, tau_or_i);
+            }
+            else {
+                RCLCPP_INFO(node_->get_logger(), "report_joint_tau: report_tau_or_i=%d, the effort is %s (frame_id '%s'), "
+                    "at the %s report's rate", tau_or_i, unit == "A" ? "the measured motor current in A" : "the model torque in N m",
+                    unit.c_str(), report_type_.c_str());
+            }
         }
         
         // std::thread th(cmd_heart_beat, this);
@@ -400,6 +439,9 @@ namespace xarm_api
         cgpio_state_pub_ = hw_node_->create_publisher<xarm_msgs::msg::CIOState>("xarm_cgpio_states", 10);
         ftsensor_ext_state_pub_ = hw_node_->create_publisher<geometry_msgs::msg::WrenchStamped>("uf_ftsensor_ext_states", 10);
         ftsensor_raw_state_pub_ = hw_node_->create_publisher<geometry_msgs::msg::WrenchStamped>("uf_ftsensor_raw_states", 10);
+        // Same QoS as the state topics above (depth 10, the defaults).
+        if (publish_report_tau_)
+            report_tau_pub_ = hw_node_->create_publisher<sensor_msgs::msg::JointState>("report_joint_tau", 10);
     }
 
     sensor_msgs::msg::JointState* XArmDriver::get_joint_states()

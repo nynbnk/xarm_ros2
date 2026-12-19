@@ -35,6 +35,7 @@
     geometry_mesh_tcp_rpy:='0 0 0' 
     robot_ip:=''
     report_type:='normal'
+    publish_report_tau:=false
     baud_checkset:=true
     default_gripper_baud:=2000000 
     model1300:=false
@@ -159,7 +160,9 @@
           hard_interface="${hard_interface}" />
       </xacro:if>
       <xacro:unless value="${robot_type == 'lite' or robot_type == 'uf850'}">
-        <!-- Load XArm6 Robot Model URDF -->
+        <!-- Load XArm6 Robot Model URDF. publish_report_tau (mexarm fork)
+             is forwarded to the xArm 6 alone, the one arm it was written
+             for; the other models' macros do not take it. -->
         <xacro:include filename="$(find xarm_description)/urdf/xarm6/xarm6_robot_macro.xacro" />
         <xacro:xarm6_robot prefix="${prefix}" hw_ns="${hw_ns}" limited="${limited}" 
           velocity_control="${velocity_control}" 
@@ -168,6 +171,7 @@
           add_bio_gripper="${add_bio_gripper}"
           robot_ip="${robot_ip}"
           report_type="${report_type}"
+          publish_report_tau="${publish_report_tau}"
           baud_checkset="${baud_checkset}"
           default_gripper_baud="${default_gripper_baud}"
           model_num="${model_num}"

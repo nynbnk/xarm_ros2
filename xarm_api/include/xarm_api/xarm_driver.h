@@ -9,6 +9,7 @@
 #ifndef __XARM_DRIVER_H
 #define __XARM_DRIVER_H
 
+#include <atomic>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <std_msgs/msg/float32.hpp>
@@ -103,6 +104,15 @@ namespace xarm_api
         rclcpp::Publisher<xarm_msgs::msg::CIOState>::SharedPtr cgpio_state_pub_;
         rclcpp::Publisher<geometry_msgs::msg::WrenchStamped>::SharedPtr ftsensor_ext_state_pub_;
         rclcpp::Publisher<geometry_msgs::msg::WrenchStamped>::SharedPtr ftsensor_raw_state_pub_;
+
+        // report_joint_tau (mexarm fork, report_tau.h): created only when
+        // the parameter publish_report_tau is true. report_tau_ready_ is set
+        // once the firmware flag has been read and report_tau_msg_ carries
+        // its unit; the report callback publishes only after that.
+        bool publish_report_tau_ = false;
+        std::atomic<bool> report_tau_ready_{false};
+        sensor_msgs::msg::JointState report_tau_msg_;
+        rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr report_tau_pub_;
 
         bool xarm_gripper_init_loop_;
         int xarm_gripper_speed_;

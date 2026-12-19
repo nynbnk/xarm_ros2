@@ -96,6 +96,17 @@ namespace uf_robot_hardware
         }
         node_->set_parameter(rclcpp::Parameter("report_type", report_type));
 
+        // The report's torque block on /<hw_ns>/report_joint_tau
+        // (xarm_api/report_tau.h). Handed to the driver only when the URDF
+        // names it, so a description without the parameter leaves the
+        // driver node exactly as before (its default is false).
+        it = info_.hardware_parameters.find("publish_report_tau");
+        if (it != info_.hardware_parameters.end()) {
+            bool publish_report_tau = (it->second == "True" || it->second == "true");
+            node_->set_parameter(rclcpp::Parameter("publish_report_tau", publish_report_tau));
+            RCLCPP_INFO(LOGGER, "[%s] publish_report_tau: %d", robot_ip_.c_str(), publish_report_tau);
+        }
+
         std::string robot_type = "xarm";
         it = info_.hardware_parameters.find("robot_type");
         if (it != info_.hardware_parameters.end()) {
