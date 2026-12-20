@@ -41,6 +41,8 @@ namespace xarm_api
 
     XArmDriver::~XArmDriver()
     {   
+        gripper_feedback_.stop();
+        if (!arm) return;
         arm->set_mode(XARM_MODE::POSE);
         arm->disconnect();
     }
@@ -533,16 +535,11 @@ namespace xarm_api
         bool add_gripper;
         node_->get_parameter_or("add_gripper", add_gripper, false);
         if (add_gripper) {
-            xarm_gripper_init_loop_ = false;
-            std::thread([this]() {
-                int curr_pos;
-                int ret = arm->get_gripper_position(&curr_pos);
-                while (ret == 0 && !xarm_gripper_init_loop_)
-                {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                    _pub_xarm_gripper_joint_states(curr_pos);
-                }
-            }).detach();
+            gripper_feedback_.start(
+                [this](int *pos) { return arm->get_gripper_position(pos); },
+                [this](int pos) {
+                    if (rclcpp::ok()) _pub_xarm_gripper_joint_states(pos);
+                });
         }
     }
 
@@ -589,7 +586,7 @@ namespace xarm_api
 
     void XArmDriver::_xarm_gripper_action_execute(const std::shared_ptr<rclcpp_action::ServerGoalHandle<control_msgs::action::GripperCommand>> goal_handle)
     {
-        xarm_gripper_init_loop_ = true;
+        gripper_feedback_.stop();
         const auto goal = goal_handle->get_goal();
         RCLCPP_INFO(node_->get_logger(), "gripper_action_execute, position=%f, max_effort=%f", goal->command.position, goal->command.max_effort);
         

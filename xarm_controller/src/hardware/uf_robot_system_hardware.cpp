@@ -18,6 +18,11 @@ namespace uf_robot_hardware
 {
     static rclcpp::Logger LOGGER = rclcpp::get_logger("UFACTORY.RobotHW");
 
+    UFRobotSystemHardware::~UFRobotSystemHardware()
+    {
+        ctrl_switch_worker_.stop();
+    }
+
     template<typename ServiceT, typename SharedRequest, typename SharedResponse>
     int UFRobotSystemHardware::_call_request(std::shared_ptr<ServiceT> client, SharedRequest req, SharedResponse& res)
     {
@@ -25,8 +30,8 @@ namespace uf_robot_hardware
         int failed_cnts = 0;
         while (!client->wait_for_service(std::chrono::seconds(1))) {
             if (!rclcpp::ok()) {
-                RCLCPP_ERROR(LOGGER, "[%s] Interrupted while waiting for the service. Exiting.", robot_ip_.c_str());
-                exit(1);
+                RCLCPP_WARN(LOGGER, "[%s] Interrupted while waiting for the service %s.", robot_ip_.c_str(), client->get_service_name());
+                return WAIT_SERVICE_TIMEOUT;
             }
             if (!is_try_again) {
                 is_try_again = true;
@@ -180,7 +185,8 @@ namespace uf_robot_hardware
         write_code_ = 0;
 
         initialized_ = false;
-        reactivate_controller_later_ = false;
+        reactivate_controller_later_.store(false, std::memory_order_release);
+        cmd_recv_prio_done_ = false;
 
         read_cnts_ = 0;
         read_max_time_ = 0;
@@ -290,6 +296,14 @@ namespace uf_robot_hardware
         }
         
         RCLCPP_INFO(LOGGER, "[%s] System Sucessfully started!", robot_ip_.c_str());
+        ctrl_switch_worker_.start([this](ControllerSwitchAction action) {
+            if (action == ControllerSwitchAction::DEACTIVATE) {
+                _deactivate_controller();
+            } else if (action == ControllerSwitchAction::ACTIVATE) {
+                _activate_controller();
+            }
+        });
+        cmd_recv_prio_done_ = false;
         return CallbackReturn::SUCCESS;
     }
 
@@ -297,6 +311,7 @@ namespace uf_robot_hardware
     {
         RCLCPP_INFO(LOGGER, "[%s] Stopping ...please wait...", robot_ip_.c_str());
 
+        ctrl_switch_worker_.stop();
         xarm_driver_.arm->set_mode(XARM_MODE::POSE);
 
         RCLCPP_INFO(LOGGER, "[%s] System sucessfully stopped!", robot_ip_.c_str());
@@ -306,6 +321,20 @@ namespace uf_robot_hardware
     hardware_interface::return_type UFRobotSystemHardware::read(const rclcpp::Time & time, const rclcpp::Duration &period)
     {
         read_cnts_ += 1;
+        if (!cmd_recv_prio_done_) {
+            const auto rt_res = promote_threads_named("xarm_cmd_rx");
+            if (rt_res.status > 0) {
+                cmd_recv_prio_done_ = true;
+                RCLCPP_INFO(LOGGER, "[%s] Matched %d xarm_cmd_rx thread(s) to RT policy=%d priority=%d",
+                    robot_ip_.c_str(), rt_res.status, rt_res.policy, rt_res.priority);
+            } else if (rt_res.status < 0) {
+                cmd_recv_prio_done_ = true;
+                RCLCPP_WARN(LOGGER, "[%s] Could not match xarm_cmd_rx to RT policy=%d priority=%d (errno=%d); reads may stall under CPU load",
+                    robot_ip_.c_str(), rt_res.policy, rt_res.priority, -rt_res.status);
+            } else if (read_cnts_ >= 10) {
+                cmd_recv_prio_done_ = true;
+            }
+        }
         read_ready_ = _xarm_is_ready_read();
         rclcpp::Time start = node_->get_clock()->now();
 
@@ -351,14 +380,17 @@ namespace uf_robot_hardware
     {
         if (_need_reset()) {
             initialized_ = false;
-            _deactivate_controller();
+            if (!reactivate_controller_later_.load(std::memory_order_acquire) && !ctrl_switch_worker_.busy()) {
+                ctrl_switch_worker_.request(ControllerSwitchAction::DEACTIVATE);
+            }
             return hardware_interface::return_type::OK;
         }
         initialized_ = true;
-        if(reactivate_controller_later_)
+        if (reactivate_controller_later_.load(std::memory_order_acquire) && !ctrl_switch_worker_.busy())
         {
-            _activate_controller();
-            reactivate_controller_later_ = false;
+            if (ctrl_switch_worker_.request(ControllerSwitchAction::ACTIVATE)) {
+                reactivate_controller_later_.store(false, std::memory_order_release);
+            }
         }
         // std::string pos_str = "[ ";
         // std::string vel_str = "[ ";
@@ -407,7 +439,7 @@ namespace uf_robot_hardware
     }
 
     void UFRobotSystemHardware::_deactivate_controller(void) {
-        if(reactivate_controller_later_)
+        if (reactivate_controller_later_.load(std::memory_order_acquire))
             return;
         // RCLCPP_INFO(LOGGER, "DEACTIVATE CONTROLLER!! ");
         int ret = _call_request(client_list_controller_, req_list_controller_, res_list_controller_);
@@ -429,7 +461,7 @@ namespace uf_robot_hardware
             if(valid_operation)
             {
                 _call_request(client_switch_controller_, req_switch_controller_, res_switch_controller_);
-                reactivate_controller_later_ = true; // Not setting this indicator until activated controller disabled!
+                reactivate_controller_later_.store(true, std::memory_order_release); // Not setting this indicator until activated controller disabled!
             }
         }
     }

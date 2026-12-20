@@ -128,6 +128,44 @@ endif()
 list(REMOVE_AT CXX_SDK_SRC_FILE_LIST ${UXBUS_CMD_INDEX})
 list(APPEND CXX_SDK_SRC_FILE_LIST ${UXBUS_CMD_FIXED})
 
+# Name the SDK's TCP receive threads on Linux so the real-time hardware plugin
+# can match the command socket thread ("xarm_cmd_rx") to the controller loop's
+# SCHED_FIFO priority without touching the report thread ("xarm_rpt_rx") or
+# modifying the pinned xarm_sdk/cxx submodule (see tools/arm_ident/README.md).
+set(SOCKET_CC_SDK
+  ${PROJECT_SOURCE_DIR}/${CXX_SDK_SRC_XARM_CORE}/port/socket.cc)
+set(SOCKET_CC_FIXED ${CMAKE_CURRENT_BINARY_DIR}/sdk_fix/socket.cc)
+file(READ ${SOCKET_CC_SDK} SOCKET_CC_TEXT)
+set(SOCKET_INCLUDE_OLD "#include <errno.h>")
+set(SOCKET_INCLUDE_NEW "#include <errno.h>\n#if defined(__linux__)\n#include <pthread.h>\n#endif")
+set(SOCKET_RPT_OLD "void SocketPort::recv_report_proc(void) {")
+set(SOCKET_RPT_NEW "void SocketPort::recv_report_proc(void) {\n#if defined(__linux__)\n  pthread_setname_np(pthread_self(), \"xarm_rpt_rx\");\n#endif")
+set(SOCKET_CMD_OLD "void SocketPort::recv_proc(void) {")
+set(SOCKET_CMD_NEW "void SocketPort::recv_proc(void) {\n#if defined(__linux__)\n  pthread_setname_np(pthread_self(), \"xarm_cmd_rx\");\n#endif")
+foreach(MARKER_PAIR
+  "SOCKET_INCLUDE_OLD|SOCKET_INCLUDE_NEW"
+  "SOCKET_RPT_OLD|SOCKET_RPT_NEW"
+  "SOCKET_CMD_OLD|SOCKET_CMD_NEW")
+  string(REPLACE "|" ";" PAIR_LIST "${MARKER_PAIR}")
+  list(GET PAIR_LIST 0 OLD_VAR)
+  list(GET PAIR_LIST 1 NEW_VAR)
+  string(FIND "${SOCKET_CC_TEXT}" "${${OLD_VAR}}" MATCH_FIRST)
+  string(FIND "${SOCKET_CC_TEXT}" "${${OLD_VAR}}" MATCH_LAST REVERSE)
+  if(MATCH_FIRST EQUAL -1 OR NOT MATCH_FIRST EQUAL MATCH_LAST)
+    message(FATAL_ERROR "xarm_sdk: expected '${${OLD_VAR}}' exactly once in "
+      "${SOCKET_CC_SDK} to name the SDK receive threads.")
+  endif()
+  string(REPLACE "${${OLD_VAR}}" "${${NEW_VAR}}" SOCKET_CC_TEXT "${SOCKET_CC_TEXT}")
+endforeach()
+file(WRITE ${SOCKET_CC_FIXED} "${SOCKET_CC_TEXT}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SOCKET_CC_SDK})
+list(FIND CXX_SDK_SRC_FILE_LIST ${SOCKET_CC_SDK} SOCKET_CC_INDEX)
+if(SOCKET_CC_INDEX EQUAL -1)
+  message(FATAL_ERROR "xarm_sdk: ${SOCKET_CC_SDK} is not among the sources")
+endif()
+list(REMOVE_AT CXX_SDK_SRC_FILE_LIST ${SOCKET_CC_INDEX})
+list(APPEND CXX_SDK_SRC_FILE_LIST ${SOCKET_CC_FIXED})
+
 add_library(xarm_cxx_sdk SHARED
   ${CXX_SDK_SRC_FILE_LIST}
   # ${CXX_SDK_SRC_XARM_WRAPPER}/xarm_api.cc

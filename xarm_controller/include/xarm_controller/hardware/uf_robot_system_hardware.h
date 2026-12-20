@@ -10,6 +10,7 @@
 #define __UF_ROBOT_SYSTEM_HARDWARE_INTERFACE_H__
 
 #include <vector>
+#include <atomic>
 #include <thread>
 #include <queue>
 #include <rclcpp/rclcpp.hpp>
@@ -26,6 +27,8 @@
 #include "controller_manager_msgs/srv/list_controllers.hpp"
 #include "controller_manager_msgs/srv/switch_controller.hpp"
 #include "xarm_api/xarm_driver.h"
+#include "xarm_controller/hardware/rt_thread_helper.h"
+#include "xarm_controller/hardware/controller_switch_worker.h"
 
 
 namespace uf_robot_hardware
@@ -36,6 +39,8 @@ namespace uf_robot_hardware
     {
     public:
         RCLCPP_SHARED_PTR_DEFINITIONS(UFRobotSystemHardware)
+
+        ~UFRobotSystemHardware() override;
 
         CallbackReturn on_init(const hardware_interface::HardwareComponentInterfaceParams& params) final;
         std::vector<hardware_interface::StateInterface> export_state_interfaces() final;
@@ -73,7 +78,9 @@ namespace uf_robot_hardware
         bool velocity_control_;
         bool initialized_;
         bool read_ready_;
-        bool reactivate_controller_later_;
+        std::atomic<bool> reactivate_controller_later_{false};
+        bool cmd_recv_prio_done_;
+        ControllerSwitchWorker ctrl_switch_worker_;
 
         long int read_cnts_;
         long int read_failed_cnts_;

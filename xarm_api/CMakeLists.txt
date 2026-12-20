@@ -135,6 +135,7 @@ install(DIRECTORY
 # controller, no node). ament_lint_auto's linters above are the vendor's.
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_gripper_feedback_worker test/test_gripper_feedback_worker.cpp TIMEOUT 10)
   ament_add_gtest(test_report_tau test/test_report_tau.cpp)
   ament_target_dependencies(test_report_tau "sensor_msgs")
   target_link_libraries(test_report_tau ${xarm_sdk_LIBRARIES})

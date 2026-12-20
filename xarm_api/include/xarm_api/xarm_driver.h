@@ -18,6 +18,7 @@
 #include <control_msgs/action/gripper_command.hpp>
 
 #include "xarm_msgs.h"
+#include "gripper_feedback_worker.h"
 #include "xarm/wrapper/xarm_api.h"
 
 namespace xarm_api
@@ -75,7 +76,7 @@ namespace xarm_api
         bool _firmware_version_is_ge(int major, int minor, int revision);
 
     public:
-        XArmAPI *arm;
+        XArmAPI *arm = nullptr;
         int curr_state;
         int curr_err;
         int curr_cmdnum;
@@ -114,7 +115,7 @@ namespace xarm_api
         sensor_msgs::msg::JointState report_tau_msg_;
         rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr report_tau_pub_;
 
-        bool xarm_gripper_init_loop_;
+        GripperFeedbackWorker gripper_feedback_;
         int xarm_gripper_speed_;
         int xarm_gripper_max_pos_;
         int xarm_gripper_frequency_;

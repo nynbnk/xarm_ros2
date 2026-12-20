@@ -33,6 +33,11 @@ if(BUILD_TESTING)
   # uncomment the line when this package is not in a git repo
   #set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_rt_thread_helper test/test_rt_thread_helper.cpp)
+  target_include_directories(test_rt_thread_helper PRIVATE include)
+  ament_add_gtest(test_controller_switch_worker test/test_controller_switch_worker.cpp TIMEOUT 10)
+  target_include_directories(test_controller_switch_worker PRIVATE include)
 endif()
 
 find_package(hardware_interface REQUIRED)
