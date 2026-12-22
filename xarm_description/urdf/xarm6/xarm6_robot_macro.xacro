@@ -11,6 +11,7 @@
     robot_ip:=''
     report_type:='normal'
     publish_report_tau:=false
+    read_measured_position:=false
     baud_checkset:='true'
     default_gripper_baud:=2000000 
     model_num:=0
@@ -35,6 +36,7 @@
           hw_ns="${hw_ns}" add_gripper="${add_gripper}" add_bio_gripper="${add_bio_gripper}"
           robot_ip="${robot_ip}" report_type="${report_type}"
           publish_report_tau="${publish_report_tau}"
+          read_measured_position="${read_measured_position}"
           baud_checkset="${baud_checkset}" default_gripper_baud="${default_gripper_baud}"
           joint1_lower_limit="${-pi*0.99}" joint1_upper_limit="${pi*0.99}"
           joint2_lower_limit="${-2.059}" joint2_upper_limit="${2.0944}"
@@ -62,6 +64,7 @@
           hw_ns="${hw_ns}" add_gripper="${add_gripper}" add_bio_gripper="${add_bio_gripper}"
           robot_ip="${robot_ip}" report_type="${report_type}"
           publish_report_tau="${publish_report_tau}"
+          read_measured_position="${read_measured_position}"
           baud_checkset="${baud_checkset}" default_gripper_baud="${default_gripper_baud}" />
       </xacro:if>
       <xacro:xarm6_urdf prefix="${prefix}" model_num="${model_num}"

@@ -36,6 +36,7 @@
     robot_ip:=''
     report_type:='normal'
     publish_report_tau:=false
+    read_measured_position:=false
     baud_checkset:=true
     default_gripper_baud:=2000000 
     model1300:=false
@@ -172,6 +173,7 @@
           robot_ip="${robot_ip}"
           report_type="${report_type}"
           publish_report_tau="${publish_report_tau}"
+          read_measured_position="${read_measured_position}"
           baud_checkset="${baud_checkset}"
           default_gripper_baud="${default_gripper_baud}"
           model_num="${model_num}"

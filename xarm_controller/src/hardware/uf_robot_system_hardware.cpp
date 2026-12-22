@@ -13,6 +13,8 @@
 #define ROBOT_IS_DISCONNECTED -1
 #define WAIT_SERVICE_TIMEOUT 996
 #define VELO_DURATION 1
+#define HW_IF_POSITION_MEASURED "position_measured"
+#define MEASURED_STALL_CYCLES 10
 
 namespace uf_robot_hardware
 {
@@ -181,6 +183,9 @@ namespace uf_robot_hardware
         }
         info_ = params.hardware_info;
         velocity_control_ = false;
+        read_measured_position_ = false;
+        measured_read_off_ = false;
+        measured_stall_.store(false, std::memory_order_release);
         read_code_ = 0;
         write_code_ = 0;
 
@@ -201,6 +206,19 @@ namespace uf_robot_hardware
         velocity_states_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
         position_cmds_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
         velocity_cmds_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
+
+        auto measured_it = info_.hardware_parameters.find("read_measured_position");
+        if (measured_it != info_.hardware_parameters.end()) {
+            read_measured_position_ = (measured_it->second == "True" || measured_it->second == "true");
+        }
+        if (read_measured_position_) {
+            measured_position_states_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
+            const double rate = info_.rw_rate > 0 ? (double)info_.rw_rate : 150.0;
+            measured_stall_bound_ = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(MEASURED_STALL_CYCLES / rate));
+            RCLCPP_INFO(LOGGER, "[%s] read_measured_position: 1, one more read per cycle for <joint>/%s; it counts as stalled after %.0f ms",
+                robot_ip_.c_str(), HW_IF_POSITION_MEASURED, 1000.0 * MEASURED_STALL_CYCLES / rate);
+        }
 
         for (const hardware_interface::ComponentInfo & joint : info_.joints) {
             bool has_pos_cmd_interface = false;
@@ -244,6 +262,12 @@ namespace uf_robot_hardware
                 info_.joints[i].name, hardware_interface::HW_IF_POSITION, &position_states_[i]));
             state_interfaces.emplace_back(hardware_interface::StateInterface(
                 info_.joints[i].name, hardware_interface::HW_IF_VELOCITY, &velocity_states_[i]));
+        }
+        if (read_measured_position_) {
+            for (uint i = 0; i < info_.joints.size(); i++) {
+                state_interfaces.emplace_back(hardware_interface::StateInterface(
+                    info_.joints[i].name, HW_IF_POSITION_MEASURED, &measured_position_states_[i]));
+            }
         }
 
         return state_interfaces;
@@ -294,6 +318,8 @@ namespace uf_robot_hardware
                 velocity_cmds_[i] = velocity_states_[i];
             }
         }
+        // Empty unless read_measured_position; no value until the first good read.
+        std::fill(measured_position_states_.begin(), measured_position_states_.end(), std::numeric_limits<double>::quiet_NaN());
         
         RCLCPP_INFO(LOGGER, "[%s] System Sucessfully started!", robot_ip_.c_str());
         ctrl_switch_worker_.start([this](ControllerSwitchAction action) {
@@ -372,15 +398,68 @@ namespace uf_robot_hardware
 				}
             }
         }
+        if (read_measured_position_) {
+            _read_measured_position();
+        }
 
         return hardware_interface::return_type::OK;
+    }
+
+    // The joints' MEASURED position. position_states_ above is register 42
+    // read with the byte 3, whose position is the echo of the last accepted
+    // target; the same register read with the byte 1 (num = 1, what the SDK
+    // sends for get_servo_angle(is_real = true)) follows the encoders.
+    // get_joint_states is called directly because get_servo_angle falls back
+    // to the echo without a word on firmware below 1.9.100.
+    // One more synchronous request per cycle, on the same connection and with
+    // the same SDK timeout (UXBUS_CONF::GET_TIMEOUT, 2 s) as the read above. A
+    // cycle without a good value holds NaN.
+    // A quick failure changes nothing else. A STALL (no answer, connection
+    // lost, or an answer later than MEASURED_STALL_CYCLES cycles) stopped the
+    // whole control loop, and an active trajectory controller would command
+    // the missed motion in one jump. It is therefore taken as a failed read:
+    // write() sends nothing until no controller holds a command interface
+    // (_deactivate_after_stall). The driver's recovery then activates every
+    // loaded controller again, as after any failed read. The extra
+    // read then stays off (NaN) until the stack is restarted.
+    // The bound: above the ~11 ms a gripper command holds the connection,
+    // below the 200 ms after which TCP repeats a lost packet.
+    void UFRobotSystemHardware::_read_measured_position(void)
+    {
+        float angles[7] = {0};
+        int code = read_code_;
+        bool stalled = false;
+        // No second request (and no second timeout) after a failed first one.
+        if (read_code_ == 0 && !measured_read_off_) {
+            const auto start = std::chrono::steady_clock::now();
+            code = xarm_driver_.arm->get_joint_states(angles, nullptr, nullptr, 1);
+            stalled = code == API_CODE::RES_TIMEOUT || code == API_CODE::NO_TCP || code == API_CODE::NOT_CONNECTED
+                || std::chrono::steady_clock::now() - start > measured_stall_bound_;
+        }
+        const bool good = code == 0 && !stalled && !measured_read_off_;
+        for (size_t i = 0; i < measured_position_states_.size(); i++) {
+            measured_position_states_[i] = (good && i < 7) ? (double)angles[i] : std::numeric_limits<double>::quiet_NaN();
+        }
+        if (stalled) {
+            measured_read_off_ = true;
+            measured_stall_.store(true, std::memory_order_release);
+            RCLCPP_ERROR(LOGGER, "[%s] The extra read of the measured position stalled the control loop (returns: %d). All controllers are now deactivated, "
+                "then the driver's recovery activates EVERY loaded controller again by itself: the arm is not switched off. "
+                "%s stays NaN until this stack is restarted", robot_ip_.c_str(), code, HW_IF_POSITION_MEASURED);
+        }
+        else if (code != 0 && read_code_ == 0) {
+            static rclcpp::Clock steady_clock(RCL_STEADY_TIME);
+            RCLCPP_WARN_THROTTLE(LOGGER, steady_clock, 2000, "[%s] The extra read of the measured position returns: %d, %s is NaN",
+                robot_ip_.c_str(), code, HW_IF_POSITION_MEASURED);
+        }
     }
 
     hardware_interface::return_type UFRobotSystemHardware::write(const rclcpp::Time & time, const rclcpp::Duration &period)
     {
         if (_need_reset()) {
             initialized_ = false;
-            if (!reactivate_controller_later_.load(std::memory_order_acquire) && !ctrl_switch_worker_.busy()) {
+            if ((!reactivate_controller_later_.load(std::memory_order_acquire) || measured_stall_.load(std::memory_order_acquire))
+                && !ctrl_switch_worker_.busy()) {
                 ctrl_switch_worker_.request(ControllerSwitchAction::DEACTIVATE);
             }
             return hardware_interface::return_type::OK;
@@ -438,7 +517,78 @@ namespace uf_robot_hardware
         return hardware_interface::return_type::OK;
     }
 
+    // The deactivation after a stalled extra read. Unlike the one below it
+    // believes no answer: write() sends nothing until list_controllers shows
+    // that no active controller holds a command interface. A switch that was
+    // refused or is late leaves measured_stall_ set, and write() asks again,
+    // at least 1 s apart. An unanswered switch is waited for (10 s) before
+    // another is sent: a late one would otherwise be carried out after the
+    // recovery and switch everything off again. If it never succeeds, the
+    // firmware holds the last target it was sent and nothing moves the arm.
+    void UFRobotSystemHardware::_deactivate_after_stall(void) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < measured_stall_retry_)
+            return;
+        measured_stall_retry_ = now + std::chrono::seconds(1);
+
+        // -1: not known, 0: no controller active, 1: some, 2: one holds a command interface
+        auto active = [this]() -> int {
+            if (_call_request(client_list_controller_, req_list_controller_, res_list_controller_) != 0)
+                return -1;
+            int found = 0;
+            for (const auto & c : res_list_controller_->controller) {
+                if (c.state == "active")
+                    found = std::max(found, c.claimed_interfaces.empty() ? 1 : 2);
+            }
+            return found;
+        };
+        // true when no switch request is open any more
+        auto answered = [this]() -> bool {
+            if (measured_stall_answer_.valid()
+                && rclcpp::spin_until_future_complete(hw_node_, measured_stall_answer_, std::chrono::seconds(1)) != rclcpp::FutureReturnCode::SUCCESS
+                && std::chrono::steady_clock::now() - measured_stall_asked_ < std::chrono::seconds(10))
+                return false;
+            measured_stall_answer_ = {};
+            return true;
+        };
+        bool open = !answered();
+        int state = open ? 2 : active();
+        if (!open && state > 0) {
+            req_switch_controller_->activate_controllers.resize(0);
+            req_switch_controller_->deactivate_controllers.resize(0);
+            for (const auto & c : res_list_controller_->controller) {
+                req_switch_controller_->deactivate_controllers.push_back(c.name);
+            }
+            req_switch_controller_->strictness = controller_manager_msgs::srv::SwitchController::Request::BEST_EFFORT;
+            req_switch_controller_->timeout = rclcpp::Duration::from_seconds(2.0);
+            measured_stall_switched_ = true;
+            measured_stall_asked_ = std::chrono::steady_clock::now();
+            measured_stall_answer_ = client_switch_controller_->async_send_request(req_switch_controller_).future.share();
+            open = !answered();
+            state = open ? 2 : active();
+        }
+        if (state < 0 || state > 1) {
+            static rclcpp::Clock steady_clock(RCL_STEADY_TIME);
+            RCLCPP_ERROR_THROTTLE(LOGGER, steady_clock, 5000, "[%s] The controllers could not be deactivated after the stalled read (%s). "
+                "Nothing is sent to the arm meanwhile: it holds its last target, whatever a controller commands. Trying again; "
+                "if this goes on, restart the stack", robot_ip_.c_str(),
+                open ? "switch_controller has not answered yet" :
+                state < 0 ? "list_controllers does not answer" : "one still holds the command interfaces");
+            return;
+        }
+        // Only what was deactivated here, or by an earlier failed read, comes back.
+        if (measured_stall_switched_)
+            reactivate_controller_later_.store(true, std::memory_order_release);
+        measured_stall_switched_ = false;
+        measured_stall_retry_ = {};
+        measured_stall_.store(false, std::memory_order_release);
+    }
+
     void UFRobotSystemHardware::_deactivate_controller(void) {
+        if (measured_stall_.load(std::memory_order_acquire)) {
+            _deactivate_after_stall();
+            return;
+        }
         if (reactivate_controller_later_.load(std::memory_order_acquire))
             return;
         // RCLCPP_INFO(LOGGER, "DEACTIVATE CONTROLLER!! ");
@@ -564,7 +714,7 @@ namespace uf_robot_hardware
             }
             write_code_ = 0;
         }
-        return is_not_ready || !write_succeed || read_code_ != 0 || !read_ready_;
+        return is_not_ready || !write_succeed || read_code_ != 0 || !read_ready_ || measured_stall_.load(std::memory_order_acquire);
     }
 }
 

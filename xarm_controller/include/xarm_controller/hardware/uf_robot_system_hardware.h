@@ -11,6 +11,7 @@
 
 #include <vector>
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <queue>
 #include <rclcpp/rclcpp.hpp>
@@ -75,6 +76,23 @@ namespace uf_robot_hardware
         std::vector<double> position_states_;
         std::vector<double> velocity_states_;
 
+        // Optional (hardware parameter read_measured_position, default false):
+        // the extra state interfaces <joint>/position_measured. Empty when off.
+        bool read_measured_position_;
+        std::vector<double> measured_position_states_;
+        std::chrono::steady_clock::duration measured_stall_bound_;
+        // Set for good by the first stalled extra read: no further one is sent.
+        bool measured_read_off_;
+        // A stalled extra read counts as a failed read until no controller
+        // holds a command interface (set in read(), cleared by the switch
+        // worker after it has read that back).
+        std::atomic<bool> measured_stall_{false};
+        // The rest belongs to the switch worker's thread.
+        bool measured_stall_switched_ = false;
+        rclcpp::Client<controller_manager_msgs::srv::SwitchController>::SharedFuture measured_stall_answer_;
+        std::chrono::steady_clock::time_point measured_stall_asked_{};
+        std::chrono::steady_clock::time_point measured_stall_retry_{};
+
         bool velocity_control_;
         bool initialized_;
         bool read_ready_;
@@ -119,7 +137,10 @@ namespace uf_robot_hardware
 
         bool _need_reset(void);
 
+        void _read_measured_position(void);
+
         void _deactivate_controller(void);
+        void _deactivate_after_stall(void);
         void _activate_controller(void);
 
         void _init_ufactory_driver(void);

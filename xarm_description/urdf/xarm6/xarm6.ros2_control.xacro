@@ -6,6 +6,7 @@
     hw_ns:='xarm' add_gripper:='false' add_bio_gripper:='false'
     robot_ip:='' report_type:='normal' baud_checkset:='true' default_gripper_baud:=2000000
     publish_report_tau:='false'
+    read_measured_position:=false
     joint1_lower_limit:=${-2.0*pi}  joint1_upper_limit:=${2.0*pi}
     joint2_lower_limit:=${-2.059}  joint2_upper_limit:=${2.0944}
     joint3_lower_limit:=${-3.927}  joint3_upper_limit:=${0.19198}
@@ -27,12 +28,26 @@
           <xacro:if value="${publish_report_tau}">
             <param name="publish_report_tau">true</param>
           </xacro:if>
+          <xacro:if value="${read_measured_position}">
+            <!-- mexarm fork: one more read per cycle, the state interface
+                 position_measured of every joint below. -->
+            <param name="read_measured_position">true</param>
+          </xacro:if>
           <param name="dof">6</param>
           <param name="baud_checkset">${baud_checkset}</param>
           <param name="default_gripper_baud">${default_gripper_baud}</param>
           <param name="robot_type">xarm</param>
           <param name="add_gripper">${add_gripper}</param>
           <param name="add_bio_gripper">${add_bio_gripper}</param>
+        </xacro:if>
+        <xacro:if value="${ros2_control_plugin == 'uf_robot_hardware/UFRobotFakeSystemHardware'}">
+          <xacro:if value="${read_measured_position}">
+          <!-- mexarm fork: the fake arm (mock_components/GenericSystem) offers
+               the same interface as a copy of its position; it reads the
+               second parameter only beside the first. -->
+          <param name="position_state_following_offset">0.0</param>
+          <param name="custom_interface_with_following_offset">position_measured</param>
+          </xacro:if>
         </xacro:if>
         <!-- fake -->
         <!-- <plugin>fake_components/GenericSystem</plugin> -->
@@ -54,6 +69,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
       <joint name="${prefix}joint2">
@@ -67,6 +83,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
       <joint name="${prefix}joint3">
@@ -80,6 +97,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
       <joint name="${prefix}joint4">
@@ -93,6 +111,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
       <joint name="${prefix}joint5">
@@ -106,6 +125,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
       <joint name="${prefix}joint6">
@@ -119,6 +139,7 @@
         </command_interface>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
+        <xacro:if value="${read_measured_position}"><state_interface name="position_measured"/></xacro:if>
         <!-- <state_interface name="effort"/> -->
       </joint>
     </ros2_control>
